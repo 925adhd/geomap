@@ -1,15 +1,12 @@
 import type { PlaceResult } from "./types";
 import { isOverBudget, recordPlacesCall } from "./usage";
 
-// Server-side Google Places (New) Text Search wrapper. Used by both
-// /api/places (called from the browser) and /api/auto-scan (called
-// from another server route during the public auto-audit flow).
-//
-// Both callers need the same guarantees:
+// Server-side Google Places (New) Text Search wrapper, used by
+// /api/places (called from the dashboard). It guarantees:
 //   - hard monthly budget cap before the call
 //   - usage recording after a successful call
 //   - Essentials vs Enterprise field mask switching
-// so the logic lives here once.
+// in one place.
 
 const PLACES_URL = "https://places.googleapis.com/v1/places:searchText";
 const FIELD_MASK_BASE =
@@ -52,7 +49,7 @@ export async function searchPlaces(args: SearchPlacesArgs): Promise<PlaceResult[
   }
   const maxUsd = args.maxMonthlyUsd ?? Number(process.env.PLACES_MONTHLY_BUDGET_USD ?? 25);
   // Fail closed: if we can't read usage, assume we're at the cap rather
-  // than letting traffic through unaccounted. A transient Supabase outage
+  // than letting traffic through unaccounted. A Sheet that can't be reached
   // briefly disables Places calls instead of silently disabling the budget
   // guard — that's the trade-off we want when real money is on the line.
   let overBudget = true;

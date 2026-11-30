@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import type { Scan } from "@/lib/types";
 import { requireAdmin } from "@/lib/auth";
-import { supabase } from "@/lib/supabase";
+import { sheet } from "@/lib/sheet";
 import { costForCalls } from "@/lib/usage";
 
-// Generous ceiling on the JSON payload. A 9×7 grid scan is ~30KB on the
-// wire; 200KB leaves headroom for metadata growth without letting an
-// admin-token holder write multi-MB rows that bloat the JSONB column.
+// Ceiling on the request body. A 7×7 scan is about 13KB; the Sheet
+// itself refuses any scan over 49,000 characters (one cell's limit).
 const MAX_PAYLOAD_BYTES = 200_000;
 
 type SaveBody =
@@ -40,23 +39,18 @@ function unwrap(body: SaveBody): {
   };
 }
 
-// All scan-store endpoints are admin-only. The public /report/[timestamp]
-// page reads from Supabase directly server-side (see app/report/[timestamp]/
-// page.tsx), so locking down /api/scans doesn't break public report links.
+// All scan-store endpoints are admin-only. Scans live in the Google
+// Sheet's Scans tab, newest first.
 export async function GET(req: NextRequest) {
   const denied = requireAdmin(req);
   if (denied) return denied;
-  const { data, error } = await supabase()
-    .from("scans")
-    .select("payload")
-    .order("timestamp", { ascending: false })
-    .limit(500);
-  if (error) {
-    console.error("[scans] GET failed:", error);
+  try {
+    const { scans } = await sheet<{ scans: Scan[] }>("listScans");
+    return NextResponse.json({ scans });
+  } catch (e) {
+    console.error("[scans] GET failed:", (e as Error).message);
     return NextResponse.json({ scans: [] });
   }
-  const scans = (data as { payload: Scan }[]).map((r) => r.payload);
-  return NextResponse.json({ scans });
 }
 
 export async function POST(req: NextRequest) {
@@ -80,18 +74,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid scan payload" }, { status: 400 });
   }
   const estimatedCostUsd = costForCalls(proCalls, enterpriseAtmosphereCalls);
-  const { error } = await supabase().from("scans").upsert(
-    {
-      timestamp: scan.timestamp,
-      payload: scan,
-      pro_calls: proCalls,
-      enterprise_atmosphere_calls: enterpriseAtmosphereCalls,
-      estimated_cost_usd: estimatedCostUsd,
-    },
-    { onConflict: "timestamp" }
-  );
-  if (error) {
-    console.error("[scans] POST failed:", error);
+  try {
+    await sheet("saveScans", {
+      items: [
+        {
+          scan,
+          proCalls,
+          enterpriseCalls: enterpriseAtmosphereCalls,
+          estimatedCostUsd,
+        },
+      ],
+    });
+  } catch (e) {
+    console.error("[scans] POST failed:", (e as Error).message);
     return NextResponse.json({ error: "Save failed" }, { status: 500 });
   }
   return NextResponse.json({ ok: true });
@@ -105,9 +100,10 @@ export async function DELETE(req: NextRequest) {
   if (!timestamp) {
     return NextResponse.json({ error: "timestamp required" }, { status: 400 });
   }
-  const { error } = await supabase().from("scans").delete().eq("timestamp", timestamp);
-  if (error) {
-    console.error("[scans] DELETE failed:", error);
+  try {
+    await sheet("deleteScan", { timestamp });
+  } catch (e) {
+    console.error("[scans] DELETE failed:", (e as Error).message);
   }
   return NextResponse.json({ ok: true });
 }

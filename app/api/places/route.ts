@@ -7,8 +7,8 @@ import { PlacesApiError, PlacesBudgetError, searchPlaces } from "@/lib/places";
 // stops anyone who slips through from using us as a free Places proxy
 // for arbitrary worldwide queries. The box covers Grayson + the
 // neighboring counties scans actually reach; admin findBusiness uses a
-// 30km radius from Grayson center, the auto-scan grid spans ~24km, so
-// 60km is generous headroom.
+// 30km radius from Grayson center and a scan grid spans ~24km, so 60km
+// is generous headroom.
 const GEOFENCE = {
   minLat: 36.8,
   maxLat: 38.2,

@@ -4,12 +4,11 @@ import { notFound } from "next/navigation";
 import { Fraunces, IBM_Plex_Sans } from "next/font/google";
 import { gridLabel, type Scan } from "@/lib/types";
 import graysonGeometry from "@/lib/grayson-geometry.json";
-import { supabasePublic } from "@/lib/supabase";
+import { sheet } from "@/lib/sheet";
 import { computeVisibilityScore } from "@/lib/visibility";
 import { DEFAULT_AREA, mapsLink } from "@/lib/maps-link";
 import { PrintButton } from "./print-button";
 import { ReportMap } from "./report-map";
-import { UnlockForm } from "./unlock-form";
 
 // Reports are reachable by timestamp alone — anyone with the URL can
 // read them. Keep them out of search engines so a customer's audit
@@ -57,22 +56,16 @@ const plex = IBM_Plex_Sans({
   display: "swap",
 });
 
-type ScanRow = {
-  payload: Scan;
-  unlocked_at: string | null;
-};
-
-async function getScan(timestamp: string): Promise<ScanRow | null> {
-  // Use the anon-key client here, not service_role. RLS on `scans`
-  // grants public SELECT, so this still works; but the credential's
-  // blast radius is one read-only table instead of the whole project.
-  const { data, error } = await supabasePublic()
-    .from("scans")
-    .select("payload, unlocked_at")
-    .eq("timestamp", timestamp)
-    .maybeSingle();
-  if (error || !data) return null;
-  return data as ScanRow;
+async function getScan(timestamp: string): Promise<Scan | null> {
+  try {
+    const { scan } = await sheet<{ scan: Scan | null }>("getScan", {
+      timestamp,
+    });
+    return scan;
+  } catch (e) {
+    console.error("[report] Sheet read failed:", (e as Error).message);
+    return null;
+  }
 }
 
 function buildRecommendation(args: {
@@ -137,12 +130,8 @@ export default async function ReportPage({
   // "Where to start" advice and no sales section.
   const isClient = (await searchParams).client !== undefined;
   const decodedTimestamp = decodeURIComponent(timestamp);
-  const row = await getScan(decodedTimestamp);
-  if (!row) notFound();
-
-  const scan = row.payload;
-  const locked =
-    !row.unlocked_at && process.env.NODE_ENV === "production";
+  const scan = await getScan(decodedTimestamp);
+  if (!scan) notFound();
 
   const valid = scan.points.filter((p) => !p.error);
   const found = valid.filter((p) => p.rank !== null);
@@ -223,11 +212,7 @@ export default async function ReportPage({
         ? "rp-stat-mid"
         : "rp-stat-bad";
 
-  // Sections extracted as JSX so the locked vs unlocked layouts can
-  // reorder them without duplicating markup. Locked moves the heatmap
-  // to the top (visual wow first), keeps score/stats/context-note sharp
-  // (the pain), and consolidates rivals + recommendation into one
-  // blurred preview block followed by the unlock form.
+  // Report sections, laid out in order below.
   const summarySection = (
     <section className="rp-summary" key="summary">
       <div className="rp-score-block">
@@ -323,23 +308,15 @@ export default async function ReportPage({
         Each point represents a &ldquo;{scan.keyword}&rdquo; search from
         that exact GPS location. The number inside each pin is the
         business&rsquo;s rank in Google&rsquo;s results from that point.{" "}
-        {locked ? (
-          <strong className="rp-caption-hint">
-            Each pin holds the top 3 businesses ranking there. Unlock
-            below to see who&rsquo;s beating you, spot by spot.
-          </strong>
-        ) : (
-          <strong className="rp-caption-hint">
-            Hover any pin (or tap on mobile) to see who&rsquo;s ranking
-            #1, #2, and #3 at that spot.
-          </strong>
-        )}
+        <strong className="rp-caption-hint">
+          Hover any pin (or tap on mobile) to see who&rsquo;s ranking
+          #1, #2, and #3 at that spot.
+        </strong>
       </p>
       <ReportMap
         points={scan.points}
         target={scan.target}
         bounds={mapBounds}
-        locked={locked}
         area={scan.scanArea || DEFAULT_AREA}
       />
       <div className="rp-map-legend">
@@ -397,20 +374,16 @@ export default async function ReportPage({
                 {String(i + 1).padStart(2, "0")}
               </span>
               <span className="rp-rival-name">
-                {locked ? (
-                  rv.name
-                ) : (
-                  <a
-                    href={mapsLink(rv.name, scan.scanArea || DEFAULT_AREA)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rp-rival-link"
-                    title="Open their Google profile"
-                  >
-                    {rv.name}
-                    <span className="rp-ext" aria-hidden="true"> ↗</span>
-                  </a>
-                )}
+                <a
+                  href={mapsLink(rv.name, scan.scanArea || DEFAULT_AREA)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rp-rival-link"
+                  title="Open their Google profile"
+                >
+                  {rv.name}
+                  <span className="rp-ext" aria-hidden="true"> ↗</span>
+                </a>
               </span>
               <span className="rp-rival-bar-wrap">
                 <span
@@ -523,18 +496,14 @@ export default async function ReportPage({
 
   return (
     <div
-      className={`${fraunces.variable} ${plex.variable} rp${
-        locked ? " rp--locked" : ""
-      }`}
+      className={`${fraunces.variable} ${plex.variable} rp`}
     >
-      {!locked && (
-        <div className="rp-toolbar no-print">
-          <PrintButton
-            businessName={scan.target.name}
-            keyword={scan.keyword}
-          />
-        </div>
-      )}
+      <div className="rp-toolbar no-print">
+        <PrintButton
+          businessName={scan.target.name}
+          keyword={scan.keyword}
+        />
+      </div>
 
       <article className="rp-doc">
         <header className="rp-head">
@@ -570,35 +539,13 @@ export default async function ReportPage({
           </div>
         </section>
 
-        {locked ? (
-          <>
-            {mapSection}
-            {summarySection}
-            {statsSection}
-            {contextNote}
-            <div
-              className="rp-locked-blur rp-locked-preview"
-              aria-hidden="true"
-            >
-              {rivalsSection}
-              {recommendationSection}
-            </div>
-            <UnlockForm
-              timestamp={decodedTimestamp}
-              businessName={scan.target.name}
-            />
-          </>
-        ) : (
-          <>
-            {summarySection}
-            {statsSection}
-            {contextNote}
-            {mapSection}
-            {rivalsSection}
-            {!isClient && recommendationSection}
-            {!isClient && ctaSection}
-          </>
-        )}
+        {summarySection}
+        {statsSection}
+        {contextNote}
+        {mapSection}
+        {rivalsSection}
+        {!isClient && recommendationSection}
+        {!isClient && ctaSection}
 
         <footer className="rp-foot">
           <div>Powered by Google · Generated {dateStr}</div>

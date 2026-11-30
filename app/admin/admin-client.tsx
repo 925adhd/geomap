@@ -677,8 +677,7 @@ export default function AdminClient() {
                 }}
               >
                 <option value="5x7">5×7 — 35 pts</option>
-                <option value="7x7">7×7 — 49 pts · audit</option>
-                <option value="9x7">9×7 — 63 pts · paid</option>
+                <option value="7x7">7×7 — 49 pts</option>
               </select>
             </label>
             <label>

@@ -3,9 +3,8 @@ import { timingSafeEqual } from "node:crypto";
 
 // Admin auth for routes that mutate the lead/scan stores or expose the
 // full lead/scan list. In production these routes 404 unconditionally
-// (the admin dashboard is dev-only — Kara runs it locally against the
-// production Supabase project, so production has no need to expose
-// admin endpoints at all). In development, the token is read from
+// (the admin dashboard is dev-only, so production has no need to
+// expose admin endpoints at all). In development, the token is read from
 // ADMIN_TOKEN and matched against an x-admin-token header.
 
 function safeEqual(a: string, b: string): boolean {
@@ -19,9 +18,8 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 export function requireAdmin(req: NextRequest): NextResponse | null {
-  // Admin endpoints are dev-only. Kara runs the dashboard locally
-  // against the production Supabase project; production deploys never
-  // need /api/scans CRUD or /api/leads GET/DELETE. Returning 404 in
+  // Admin endpoints are dev-only; production deploys never need
+  // /api/scans CRUD. Returning 404 in
   // production removes the entire admin attack surface from the public
   // edge — even with a leaked ADMIN_TOKEN, an attacker hits a 404.
   if (process.env.NODE_ENV === "production") {
